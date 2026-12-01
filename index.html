@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CliffStop: How many steps do WAMs need?</title>
+<meta name="description" content="CliffStop is a training-free stopping rule that finds how many denoiser calls a released World-Action Model needs, and which ones, by offline replay.">
+<meta property="og:title" content="CliffStop: How many steps do WAMs need?">
+<meta property="og:description" content="Released World-Action Models keep their success rate down to 3 to 4 denoiser calls per chunk. CliffStop finds that point offline, without training.">
+<meta property="og:type" content="website">
+<!-- TODO: after deploying, set an absolute URL to a preview image, e.g.
+<meta property="og:image" content="https://USERNAME.github.io/REPO/static/images/fig3_overview.png"> -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%234234A3'/%3E%3Cg fill='%238F84D6'%3E%3Crect x='6' y='8' width='3' height='16'/%3E%3Crect x='11' y='8' width='3' height='16'/%3E%3Crect x='16' y='8' width='3' height='16'/%3E%3C/g%3E%3Crect x='23' y='8' width='3' height='16' fill='%23FF7A3D'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ink: #0E1A2B;
+  --body: #36414F;
+  --muted: #6B7685;
+  --rule: #DEDCEC;
+  --soft: #F5F4FC;
+  --brand: #4234A3;
+  --brand-dark: #2E2380;
+  --brand-tint: #ECE9FA;
+  --kept: #FF7A3D;
+  --kept-tint: #FFF3EB;
+  --dim: #44546B;
+  --sans: "Schibsted Grotesk", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --math: "STIX Two Text", "Cambria Math", Cambria, Georgia, serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #fff; color: var(--body); font-family: var(--sans); font-size: 1.04rem; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+a { color: var(--brand); text-decoration: underline; text-decoration-color: #C5BEEB; text-underline-offset: 0.18em; }
+a:hover { text-decoration-color: var(--kept); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+img { max-width: 100%; height: auto; display: block; }
+strong, b { color: var(--ink); font-weight: 600; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 1.75rem; }
+
+/* ---------- hero ---------- */
+.col { max-width: 920px; margin: 0 auto; padding: 0 1.5rem; }
+.hero { text-align: center; padding: 4rem 0 2.5rem; }
+h1 { margin: 0; color: var(--brand); font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; font-size: clamp(2.6rem, 7vw, 3.6rem); }
+h1 span { display: block; margin-top: 0.5rem; font-weight: 600; letter-spacing: -0.012em; line-height: 1.25; font-size: clamp(1.3rem, 3.4vw, 1.8rem); color: var(--ink); }
+.authors { margin: 1.75rem auto 0; max-width: none; color: var(--ink); font-size: 1.15rem; line-height: 1.85; }
+.authors span { white-space: nowrap; margin: 0 0.7rem; }
+.authors a { text-decoration: none; color: var(--brand); }
+.authors a:hover { text-decoration: underline; }
+.authors sup, .affil sup { font-size: 0.68em; color: var(--brand); font-weight: 600; margin-left: 1px; }
+.affil { margin: 0.5rem auto 0; max-width: none; font-size: 0.98rem; line-height: 1.75; color: var(--muted); }
+.affil span { display: inline-block; margin: 0 0.7rem; }
+.links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.55rem; margin: 1.6rem 0 0; padding: 0; list-style: none; }
+.btn { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.5rem 1.15rem; border-radius: 2rem; font-weight: 600; font-size: 0.97rem; text-decoration: none; background: var(--brand); color: #fff; border: 1px solid var(--brand); }
+.btn svg { width: 1.05em; height: 1.05em; }
+a.btn:hover { background: var(--brand-dark); border-color: var(--brand-dark); }
+.btn.soon { background: #fff; color: var(--brand); border-color: #C5BEEB; font-weight: 500; }
+
+/* ---------- teaser ---------- */
+.teaser { background: var(--soft); padding: 2.25rem 0 2.5rem; }
+.strips { margin: 1.5rem 0 0; background: #fff; border: 1px solid var(--rule); border-radius: 8px; padding: 0.25rem 1.5rem; }
+.strip { display: grid; grid-template-columns: 7rem minmax(0, 1fr) 10.75rem; gap: 1.25rem; align-items: center; padding: 1rem 0; }
+.strip + .strip { border-top: 1px solid var(--rule); }
+.strip dt { color: var(--ink); font-weight: 700; font-size: 1.08rem; }
+.strip dd { margin: 0; }
+.bars { display: grid; gap: 7px; }
+.bars .row { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding-left: 2.2rem; }
+.bars em { position: absolute; left: 0; top: 0; line-height: 18px; font-style: normal; font-weight: 600; font-size: 0.93rem; color: var(--muted); }
+.bars i { width: 3.5px; height: 18px; border-radius: 1px; background: #C2CAD5; }
+.bars .sel i { background: var(--kept); }
+.bars .sel em { color: #D9541A; }
+.gain { font-size: 0.93rem; line-height: 1.5; color: var(--body); }
+.gain b { }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.3rem 1.75rem; margin: 0.8rem auto 0; max-width: none; font-size: 0.86rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 3.5px; height: 14px; border-radius: 1px; background: #C2CAD5; margin-right: 0.5rem; vertical-align: -2px; }
+.legend .k::before { background: var(--kept); }
+.answer b { color: var(--brand-dark); }
+.answer { margin: 1.6rem auto 0; max-width: 44rem; text-align: center; font-size: 1.15rem; line-height: 1.55; }
+
+/* ---------- sections ---------- */
+.sec { padding: 3.5rem 0; }
+.sec:nth-of-type(even) { background: var(--soft); }
+.sec h2 { margin: 0 0 1.75rem; text-align: center; color: var(--brand); font-size: 1.9rem; font-weight: 700; letter-spacing: -0.022em; line-height: 1.2; }
+h3 { color: var(--ink); font-size: 1.25rem; font-weight: 700; letter-spacing: -0.012em; line-height: 1.3; margin: 3rem 0 0.6rem; }
+.sec h2 + div > :first-child { margin-top: 0; }
+p { margin: 0 0 1rem; }
+.lead p { font-size: 1.08rem; line-height: 1.7; }
+#abstract .col, #plus-r .col, #limitations .col, #bibtex .col { max-width: 800px; }
+
+/* ---------- figures ---------- */
+figure.fig { margin: 1.75rem 0 0; }
+figure.fig > a { display: block; border: 1px solid var(--rule); border-radius: 6px; padding: 1.1rem; background: #fff; }
+figure.fig.photo > a { padding: 0.5rem; }
+figure.fig.small { max-width: 34rem; margin-left: auto; margin-right: auto; }
+figure.fig figcaption, .cap { color: var(--muted); font-size: 0.9rem; line-height: 1.55; margin: 0.7rem 0 0; }
+figure.fig figcaption b, .cap b { color: var(--body); }
+
+.panels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.25rem; margin-top: 0; border: 1px solid var(--rule); border-radius: 6px; padding: 1.25rem 1rem 0.5rem; background: #fff; }
+.panel { margin: 0; }
+.panel figcaption { padding-left: 46px; line-height: 1.35; margin-bottom: 0.3rem; }
+.panel figcaption b { display: block; font-size: 1.02rem; font-weight: 700; }
+.panel figcaption span { color: var(--muted); font-size: 0.84rem; }
+.panel svg { width: 100%; height: auto; display: block; overflow: visible; font-family: var(--sans); }
+.panel .grid { stroke: var(--rule); stroke-width: 1; }
+.panel .zero { stroke: #8A93A0; stroke-width: 1; stroke-dasharray: 4 4; }
+.panel .zone { fill: #FDEEE9; }
+.panel .zonelab { fill: #C8452C; font-size: 13px; font-style: italic; }
+.panel .tick { fill: var(--muted); font-size: 13px; }
+.panel .tick.selx { fill: var(--ink); font-weight: 700; }
+.panel .val { fill: var(--ink); font-size: 14px; paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+.panel .val.sel { font-weight: 700; }
+
+/* ---------- method steps ---------- */
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 2rem 0 0; padding: 0; list-style: none; counter-reset: s; border-top: 2px solid var(--brand); }
+.steps li { counter-increment: s; padding: 1.1rem 1.25rem 0.5rem 0; font-size: 0.96rem; line-height: 1.6; }
+.steps li + li { padding-left: 1.25rem; border-left: 1px solid var(--rule); }
+.steps li::before { content: counter(s); display: block; color: var(--kept); font-weight: 800; font-size: 2.2rem; line-height: 1; letter-spacing: -0.03em; margin-bottom: 0.6rem; }
+.steps h4 { margin: 0 0 0.35rem; font-size: 1.05rem; color: var(--ink); font-weight: 700; }
+.steps p { margin: 0; }
+table { background: #fff; }
+.eq { font-family: var(--math); font-style: italic; font-size: 1.02rem; color: var(--brand-dark); background: var(--brand-tint); border-radius: 4px; padding: 0.5rem 0.7rem; margin: 0.8rem 0 0; overflow-x: auto; white-space: nowrap; }
+.eq span { font-style: normal; }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; align-items: start; }
+.two figure.fig { margin: 0; }
+
+/* ---------- tables ---------- */
+.tablewrap { margin: 1.25rem 0 0; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.95rem; border-top: 2px solid var(--brand); border-bottom: 2px solid var(--brand); }
+th, td { padding: 0.6rem 0.8rem; text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 0.7rem; }
+th.l, td.l { text-align: left; }
+thead th { color: var(--brand); font-weight: 600; font-size: 0.88rem; border-bottom: 1px solid var(--brand); background: var(--brand-tint); }
+tbody tr.group td { border-top: 1px solid var(--rule); }
+tbody tr.ours td { background: var(--kept-tint); color: var(--ink); font-weight: 700; }
+td .sub { font-weight: 400; color: var(--muted); }
+td.model { font-weight: 600; color: var(--ink); }
+
+.limits { margin: 0; padding: 0; list-style: none; }
+.limits li { padding: 0.9rem 0; border-top: 1px solid var(--rule); }
+.limits li:first-child { border-top: 0; padding-top: 0; }
+
+.bib { position: relative; }
+pre { margin: 0; background: #fff; border: 1px solid var(--rule); border-radius: 6px; padding: 1.2rem; overflow-x: auto; font-size: 0.86rem; line-height: 1.6; color: var(--ink); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.bib button { position: absolute; top: 0.6rem; right: 0.6rem; font: inherit; font-size: 0.84rem; font-weight: 600; padding: 0.25rem 0.75rem; background: #fff; border: 1px solid var(--rule); border-radius: 4px; cursor: pointer; color: var(--ink); }
+.bib button:hover { border-color: var(--brand); color: var(--brand); }
+footer { border-top: 1px solid var(--rule); padding: 1.5rem 0 2.5rem; color: var(--muted); font-size: 0.88rem; text-align: center; }
+
+@media (max-width: 760px) {
+  .hero { padding-top: 2.75rem; }
+  .authors br { display: none; }
+  .strip { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .gain br { display: none; }
+  .gain b:last-of-type { margin-left: 0.9rem; }
+  .sec { padding: 2.75rem 0; }
+  .sec h2 { font-size: 1.65rem; }
+  .panels, .steps, .two { grid-template-columns: minmax(0, 1fr); }
+  .panels { gap: 1.75rem; }
+  .steps li, .steps li + li { padding: 1.1rem 0 1rem; border-left: 0; }
+  .steps li + li { border-top: 1px solid var(--rule); }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<header class="hero" id="top">
+  <div class="col">
+    <h1>CliffStop<span>How many steps do WAMs need?</span></h1>
+
+    <!-- TODO: optionally wrap each name in <a href="homepage">…</a>; say what * marks (e.g. corresponding author) -->
+    <p class="authors">
+      <span>Hepeng Fan<sup>1</sup></span>
+      <span>Xifeng Xue<sup>2</sup></span>
+      <span>Yue Ma<sup>3</sup></span>
+      <span>Guolei Sun<sup>2</sup></span><br>
+      <span>Haotong Qin<sup>4</sup></span>
+      <span>Konrad Schindler<sup>1</sup></span>
+      <span>Zixiang Zhao<sup>1*</sup></span>
+    </p>
+    <p class="affil">
+      <span><sup>1</sup>ETH Zurich</span>
+      <span><sup>2</sup>Nankai University</span>
+      <span><sup>3</sup>The Hong Kong University of Science and Technology</span>
+      <span><sup>4</sup>The Hong Kong Polytechnic University</span>
+    </p>
+
+    <!-- TODO: when a link exists, change <span class="btn soon"> to <a class="btn" href="..."> and drop "(soon)" -->
+    <ul class="links">
+      <li><span class="btn soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>arXiv (soon)</span></li>
+      <li><span class="btn soon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 4l-3 16"/></svg>Code (soon)</span></li>
+      <li><a class="btn" href="#bibtex"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4c-2.5 0-3 1-3 3v2.5c0 1.5-1 2.5-2 2.5 1 0 2 1 2 2.5V17c0 2 .5 3 3 3M15 4c2.5 0 3 1 3 3v2.5c0 1.5 1 2.5 2 2.5-1 0-2 1-2 2.5V17c0 2-.5 3-3 3"/></svg>BibTeX</a></li>
+    </ul>
+  </div>
+</header>
+
+<section class="teaser" aria-label="Summary">
+  <div class="col">
+    <div class="panels">
+<figure class="panel">
+<figcaption><b style="color:#2B6FD6">LingBot-VA</b> <span>77 calls released, 4 selected</span></figcaption>
+<svg viewBox="0 0 340 330" role="img" aria-labelledby="t-lb"><title id="t-lb">LingBot-VA: change in success rate by denoiser calls per chunk. 3 calls -28.6 points, 4 calls -0.7 points, 5 calls -0.8 points. CliffStop selects 4 calls; the released schedule uses 77.</title>
+<rect x="46" y="20" width="96.0" height="266" class="zone"/>
+<line x1="46" x2="326" y1="43.5" y2="43.5" class="zero"/>
+<text x="38" y="48.0" class="tick" text-anchor="end">0</text>
+<line x1="46" x2="326" y1="121.7" y2="121.7" class="grid"/>
+<text x="38" y="126.2" class="tick" text-anchor="end">−10</text>
+<line x1="46" x2="326" y1="199.9" y2="199.9" class="grid"/>
+<text x="38" y="204.4" class="tick" text-anchor="end">−20</text>
+<line x1="46" x2="326" y1="278.2" y2="278.2" class="grid"/>
+<text x="38" y="282.7" class="tick" text-anchor="end">−30</text>
+<path d="M98.0,267.2 L186.0,48.9 L274.0,49.7" fill="none" stroke="#2B6FD6" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="98.0" cy="267.2" r="5.5" fill="#2B6FD6"/>
+<text x="110.0" y="272.2" class="val">−28.6</text>
+<text x="98.0" y="306" class="tick" text-anchor="middle">3</text>
+<circle cx="186.0" cy="48.9" r="11" fill="#fff" stroke="#2B6FD6" stroke-width="2"/>
+<circle cx="186.0" cy="48.9" r="5.5" fill="#2B6FD6"/>
+<text x="186.0" y="28.9" class="val sel" text-anchor="middle">−0.7</text>
+<text x="186.0" y="306" class="tick selx" text-anchor="middle">4</text>
+<circle cx="274.0" cy="49.7" r="5.5" fill="#2B6FD6"/>
+<text x="274.0" y="75.7" class="val" text-anchor="middle">−0.8</text>
+<text x="274.0" y="306" class="tick" text-anchor="middle">5</text>
+<text x="54" y="276" class="zonelab">cliff</text>
+</svg>
+</figure>
+<figure class="panel">
+<figcaption><b style="color:#E8622C">Motus</b> <span>10 calls released, 3 selected</span></figcaption>
+<svg viewBox="0 0 340 330" role="img" aria-labelledby="t-mo"><title id="t-mo">Motus: change in success rate by denoiser calls per chunk. 1 calls -11.8 points, 2 calls -3.4 points, 3 calls -0.3 points, 4 calls +0.4 points. CliffStop selects 3 calls; the released schedule uses 10.</title>
+<rect x="46" y="20" width="140.0" height="266" class="zone"/>
+<line x1="46" x2="326" y1="43.5" y2="43.5" class="zero"/>
+<text x="38" y="48.0" class="tick" text-anchor="end">0</text>
+<line x1="46" x2="326" y1="121.7" y2="121.7" class="grid"/>
+<text x="38" y="126.2" class="tick" text-anchor="end">−10</text>
+<line x1="46" x2="326" y1="199.9" y2="199.9" class="grid"/>
+<text x="38" y="204.4" class="tick" text-anchor="end">−20</text>
+<line x1="46" x2="326" y1="278.2" y2="278.2" class="grid"/>
+<text x="38" y="282.7" class="tick" text-anchor="end">−30</text>
+<path d="M98.0,135.8 L156.7,70.1 L215.3,45.8 L274.0,40.3" fill="none" stroke="#E8622C" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="98.0" cy="135.8" r="5.5" fill="#E8622C"/>
+<text x="110.0" y="140.8" class="val">−11.8</text>
+<text x="98.0" y="306" class="tick" text-anchor="middle">1</text>
+<circle cx="156.7" cy="70.1" r="5.5" fill="#E8622C"/>
+<text x="156.7" y="96.1" class="val" text-anchor="middle">−3.4</text>
+<text x="156.7" y="306" class="tick" text-anchor="middle">2</text>
+<circle cx="215.3" cy="45.8" r="11" fill="#fff" stroke="#E8622C" stroke-width="2"/>
+<circle cx="215.3" cy="45.8" r="5.5" fill="#E8622C"/>
+<text x="215.3" y="25.8" class="val sel" text-anchor="middle">−0.3</text>
+<text x="215.3" y="306" class="tick selx" text-anchor="middle">3</text>
+<circle cx="274.0" cy="40.3" r="5.5" fill="#E8622C"/>
+<text x="274.0" y="66.3" class="val" text-anchor="middle">+0.4</text>
+<text x="274.0" y="306" class="tick" text-anchor="middle">4</text>
+<text x="54" y="276" class="zonelab">cliff</text>
+</svg>
+</figure>
+<figure class="panel">
+<figcaption><b style="color:#16A37B">Fast-WAM</b> <span>11 calls released, 3 selected</span></figcaption>
+<svg viewBox="0 0 340 330" role="img" aria-labelledby="t-fw"><title id="t-fw">Fast-WAM: change in success rate by denoiser calls per chunk. 2 calls -23.5 points, 3 calls +0.1 points, 4 calls -0.5 points. CliffStop selects 3 calls; the released schedule uses 11.</title>
+<rect x="46" y="20" width="96.0" height="266" class="zone"/>
+<line x1="46" x2="326" y1="43.5" y2="43.5" class="zero"/>
+<text x="38" y="48.0" class="tick" text-anchor="end">0</text>
+<line x1="46" x2="326" y1="121.7" y2="121.7" class="grid"/>
+<text x="38" y="126.2" class="tick" text-anchor="end">−10</text>
+<line x1="46" x2="326" y1="199.9" y2="199.9" class="grid"/>
+<text x="38" y="204.4" class="tick" text-anchor="end">−20</text>
+<line x1="46" x2="326" y1="278.2" y2="278.2" class="grid"/>
+<text x="38" y="282.7" class="tick" text-anchor="end">−30</text>
+<path d="M98.0,227.3 L186.0,42.7 L274.0,47.4" fill="none" stroke="#16A37B" stroke-width="2.5" stroke-linejoin="round"/>
+<circle cx="98.0" cy="227.3" r="5.5" fill="#16A37B"/>
+<text x="110.0" y="232.3" class="val">−23.5</text>
+<text x="98.0" y="306" class="tick" text-anchor="middle">2</text>
+<circle cx="186.0" cy="42.7" r="11" fill="#fff" stroke="#16A37B" stroke-width="2"/>
+<circle cx="186.0" cy="42.7" r="5.5" fill="#16A37B"/>
+<text x="186.0" y="22.7" class="val sel" text-anchor="middle">+0.1</text>
+<text x="186.0" y="306" class="tick selx" text-anchor="middle">3</text>
+<circle cx="274.0" cy="47.4" r="5.5" fill="#16A37B"/>
+<text x="274.0" y="73.4" class="val" text-anchor="middle">−0.5</text>
+<text x="274.0" y="306" class="tick" text-anchor="middle">4</text>
+<text x="54" y="276" class="zonelab">cliff</text>
+</svg>
+</figure>
+
+    </div>
+    <p class="cap" style="text-align:center">Change in average success rate against the released schedule (points) by denoiser calls per chunk, on RoboTwin 2.0. The ringed point is the schedule CliffStop selects.</p>
+    <p class="answer"><b>Released World-Action Models need three to four denoiser calls per chunk.</b> One call fewer and success drops by up to 29 points. CliffStop finds that point by offline replay, without training.</p>
+  </div>
+</section>
+
+<main>
+
+<section class="sec lead" id="abstract">
+  <div class="col">
+  <h2>Abstract</h2>
+  <div>
+    <p>World-Action Models (WAMs) generate actions by imagining future visual states. Released WAMs keep the iterative denoising of video generation and call the denoiser many times for every control chunk. Few-step inference has so far required costly distillation, and it still comes with a clear drop in success rate. We find that most of these calls are unnecessary: with well-placed calls, the success rate of released WAMs holds down to 3 to 4 calls per chunk and drops sharply below that.</p>
+    <p>We introduce <strong>CliffStop</strong>, a training-free stopping rule that determines how many denoiser calls a released WAM needs, and which ones. CliffStop records the released policy once and replays the recorded chunks offline under shorter schedules. It then measures the fraction of chunks whose actions change by more than the policy itself varies across noise samples. As calls are added, this fraction falls sharply and then stays low. CliffStop stops at the first schedule where the fraction is low and one more call yields little further reduction.</p>
+    <p>On RoboTwin 2.0, across three released WAMs, the selected schedules change the success rate by −0.7 to +0.1 points and speed up denoising by 3.6× to 18.3×. Once no more calls can be removed, <strong>CliffStop+R</strong> makes the remaining calls shallower: the same replay picks which transformer blocks each call can skip, and low-rank adapters repair them. On LingBot-VA, with 1.5 GPU-hours of training, it raises the denoising speed-up from 18.3× to 22.1× while staying within 0.4 points of the released success rate.</p>
+  </div>
+</div>
+</section>
+
+<section class="sec" id="method">
+  <div class="col">
+  <h2>Method</h2>
+  <div>
+    <p>CliffStop selects the number and the placement of denoiser calls from one recording of the released policy. The selected schedule is run in closed loop once, as verification.</p>
+    <figure class="fig">
+      <a href="static/images/fig3_overview.png"><img src="static/images/fig3_overview.png" width="2067" height="1015" alt="Overview diagram: the released policy is recorded once; candidate schedules are replayed offline and scored by exceedance fraction; calls are added until the stopping rule is met; the selected schedule is evaluated once in closed loop; CliffStop+R optionally skips blocks and repairs them with low-rank updates."></a>
+      <figcaption><b>Overview, illustrated with Motus.</b> Placements other than the selected one and the curve in (c) are schematic.</figcaption>
+    </figure>
+
+    <ol class="steps">
+      <li>
+        <h4>Record once</h4>
+        <p>Run the released policy and store the observation <i>o<sub>c</sub></i> and initial noise <i>ε<sub>c</sub></i> of every control chunk. Any schedule <i>S</i> is then replayed on the same inputs, so a difference in actions comes from the schedule alone.</p>
+      </li>
+      <li>
+        <h4>Score by exceedance fraction</h4>
+        <p>Each chunk gets a tolerance <i>τ<sub>c</sub></i>: how far the reference action moves when the noise is re-drawn or the integration grid is refined. A schedule is scored by the fraction of chunks that deviate by more.</p>
+        <div class="eq">p(S) = <span>(1/</span>C<span>)</span> <span>Σ</span><sub>c</sub> <span>1[</span> d(a<sub>c</sub>(S), a<sub>c</sub><sup>⋆</sup>) &gt; τ<sub>c</sub> <span>]</span></div>
+      </li>
+      <li>
+        <h4>Stop at the foot of the cliff</h4>
+        <p>For each budget <i>N</i>, keep the placement with the lowest fraction <i>p<sub>N</sub></i>. Add calls one at a time and stop at the first budget where the fraction is low and one more call adds little.</p>
+        <div class="eq">p<sub>N</sub> ≤ α <span>and</span> p<sub>N</sub> − p<sub>N+1</sub> ≤ δ</div>
+      </li>
+    </ol>
+    <p class="cap">α = 0.10 and δ = 0.05, set on Motus and applied unchanged to the other two models. Any α in [0.045, 0.17) with δ ≥ 0.015 selects the same number of calls. Selection takes 1 to 9 GPU-hours of replay per model.</p>
+  </div>
+</div>
+</section>
+
+<section class="sec" id="results">
+  <div class="col">
+  <h2>Results</h2>
+  <div>
+    <h3>Three released WAMs on RoboTwin 2.0</h3>
+    <p>The selected schedules use 3 calls per chunk on Motus and Fast-WAM and 4 on LingBot-VA, where the released sampler runs 77. Average success stays within 0.7 points of the released model.</p>
+    <dl class="strips">
+<div class="strip">
+  <dt>LingBot-VA</dt>
+  <dd class="bars" role="img" aria-label="LingBot-VA: 77 denoiser calls per chunk as released, 4 with CliffStop">
+    <span class="row rel"><em>77</em><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="row sel"><em>4</em><i></i><i></i><i></i><i></i></span>
+  </dd>
+  <dd class="gain"><b>18.3×</b> faster denoising<br><b>−0.7</b> pts success</dd>
+</div>
+<div class="strip">
+  <dt>Motus</dt>
+  <dd class="bars" role="img" aria-label="Motus: 10 denoiser calls per chunk as released, 3 with CliffStop">
+    <span class="row rel"><em>10</em><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="row sel"><em>3</em><i></i><i></i><i></i></span>
+  </dd>
+  <dd class="gain"><b>3.6×</b> faster denoising<br><b>−0.3</b> pts success</dd>
+</div>
+<div class="strip">
+  <dt>Fast-WAM</dt>
+  <dd class="bars" role="img" aria-label="Fast-WAM: 11 denoiser calls per chunk as released, 3 with CliffStop">
+    <span class="row rel"><em>11</em><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="row sel"><em>3</em><i></i><i></i><i></i></span>
+  </dd>
+  <dd class="gain"><b>4.7×</b> faster denoising<br><b>+0.1</b> pts success</dd>
+</div>
+
+    </dl>
+    <p class="legend"><span>one denoiser call per control chunk, released schedule</span><span class="k">calls CliffStop keeps</span></p>
+    <div class="tablewrap" style="margin-top:1.75rem">
+      <table>
+        <thead><tr><th>Model</th><th class="l">Schedule</th><th>Calls</th><th>Clean</th><th>Rand.</th><th>Average</th><th>Speed-up</th></tr></thead>
+        <tbody>
+          <tr><td class="model">LingBot-VA</td><td class="l">Released</td><td>77</td><td>91.7</td><td>89.9</td><td>90.8</td><td>1.0×</td></tr>
+          <tr class="ours"><td></td><td class="l">CliffStop</td><td>4</td><td>91.0</td><td>89.2</td><td>90.1</td><td>18.3× <span class="sub">(8.7×)</span></td></tr>
+          <tr class="group"><td class="model">Motus</td><td class="l">Released</td><td>10</td><td>87.6</td><td>86.2</td><td>86.9</td><td>1.0×</td></tr>
+          <tr class="ours"><td></td><td class="l">CliffStop</td><td>3</td><td>87.6</td><td>85.5</td><td>86.6</td><td>3.6× <span class="sub">(3.3×)</span></td></tr>
+          <tr class="group"><td class="model">Fast-WAM</td><td class="l">Released</td><td>11</td><td>92.6</td><td>91.2</td><td>91.9</td><td>1.0×</td></tr>
+          <tr class="ours"><td></td><td class="l">CliffStop</td><td>3</td><td>92.8</td><td>91.1</td><td>92.0</td><td>4.7× <span class="sub">(2.4×)</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cap">Success rate (%). Speed-up is the time spent in denoiser calls, with the whole-chunk speed-up in parentheses, measured on one NVIDIA GH200 GPU.</p>
+
+    <h3>The offline score tracks closed-loop success</h3>
+    <p>The exceedance fraction measures how closely a schedule reproduces the released policy's actions, not task success. On all three models the two move together. At the selected schedules the fraction is at most 4.5%. One call fewer sends it above 90% on LingBot-VA and Fast-WAM, and success drops by 28.6 and 23.5 points. Motus degrades in two stages: 17% with a 3.4-point loss, then above 90% with an 11.8-point loss.</p>
+    <figure class="fig">
+      <a href="static/images/fig5_exceedance.png"><img src="static/images/fig5_exceedance.png" width="2066" height="825" alt="Left: exceedance fraction and change in success rate by call budget for LingBot-VA, Motus and Fast-WAM, with the selected budget shaded. Right: on Motus, change in success rate decreases monotonically with exceedance fraction across CliffStop, uniform and AYS placements."></a>
+      <figcaption><b>(a)</b> Exceedance fraction and change in success rate by call budget; the selected budget is shaded. <b>(b)</b> On Motus, five schedules from CliffStop, uniform spacing and AYS: success falls monotonically as the exceedance fraction rises, from +0.4 points at 3% to −3.4 points at 17%.</figcaption>
+    </figure>
+
+    <h3>Placement</h3>
+    <p>CliffStop also chooses where the calls go. With the same number of calls, its placement changes success by −0.7 points at most, against −1.7 to −6.2 for the default spacing of the released sampler.</p>
+    <figure class="fig">
+      <a href="static/images/fig6_placement.png"><img src="static/images/fig6_placement.png" width="2067" height="417" alt="Noise-level axes for Motus, LingBot-VA and Fast-WAM comparing default call spacing with the placement CliffStop selects. CliffStop places calls near the two ends of the noise range."></a>
+      <figcaption>Action calls on the noise axis, default spacing against CliffStop, at the same number of calls. ΔSR: change in average success rate against the released schedule.</figcaption>
+    </figure>
+  </div>
+</div>
+</section>
+
+<section class="sec" id="real">
+  <div class="col">
+  <h2>Real robot</h2>
+  <div>
+    <p>The schedule selected on RoboTwin 2.0 is applied unchanged to a LingBot-VA model fine-tuned on an AgileX ALOHA dual-arm robot, with 30 teleoperated demonstrations for each of the first two tasks. The third task is not seen during fine-tuning. CliffStop uses <strong>19.25× fewer denoiser calls</strong> per chunk and succeeds in 98 of 120 paired trials, against 97 for the released schedule.</p>
+
+    <!-- TODO: rollout videos. Put H.264 .mp4 files (a few MB each) in static/videos/ and uncomment:
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0.75rem;margin-top:1.75rem">
+      <video src="static/videos/apple.mp4" controls muted loop playsinline style="width:100%;border-radius:6px"></video>
+      <video src="static/videos/apple_peach.mp4" controls muted loop playsinline style="width:100%;border-radius:6px"></video>
+      <video src="static/videos/pink_object.mp4" controls muted loop playsinline style="width:100%;border-radius:6px"></video>
+    </div>
+    -->
+    <figure class="fig photo">
+      <a href="static/images/fig4_realworld.jpg"><img src="static/images/fig4_realworld.jpg" width="2400" height="1132" alt="Three rows of six frames each showing a dual-arm robot placing an apple into a tray, placing an apple and a peach into the tray, and picking a pink object from among a banana, lemon and apple."></a>
+      <figcaption><b>Rollouts with the CliffStop schedule.</b> Each row shows six frames in chronological order.</figcaption>
+    </figure>
+
+    <div class="tablewrap" >
+      <table>
+        <thead><tr><th>Task</th><th>Released, 77 calls</th><th>CliffStop, 4 calls</th></tr></thead>
+        <tbody>
+          <tr><td>Apple into box</td><td>39 / 40</td><td>40 / 40</td></tr>
+          <tr><td>Apple and peach into box</td><td>26 / 40</td><td>26 / 40</td></tr>
+          <tr><td>Pink object among distractors <span class="sub">(unseen)</span></td><td>32 / 40</td><td>32 / 40</td></tr>
+          <tr class="ours"><td>Total</td><td>97 / 120</td><td>98 / 120</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cap">Successful trials / total. Each task uses 40 seeds, paired across the two schedules.</p>
+    <p style="margin-top:1.5rem">The cliff is there on the real robot too. With one call fewer, the policy succeeded in 1 of 8 trials on the first task; we stopped testing after the robot's low-level protection was triggered.</p>
+  </div>
+</div>
+</section>
+
+<section class="sec" id="plus-r">
+  <div class="col">
+  <h2>CliffStop+R</h2>
+  <div>
+    <p>Below the selected schedule there are two ways to cut latency further: remove another call, or skip transformer blocks inside the remaining calls. Without training, skipping blocks is far worse. After low-rank adaptation the order reverses: the removed call is not recovered, while block skipping returns to within 0.4 points.</p>
+    <div class="tablewrap" >
+      <table>
+        <thead><tr><th>Reduction on Motus</th><th>No training</th><th>After adaptation</th></tr></thead>
+        <tbody>
+          <tr><td>One fewer call</td><td>−3.4</td><td>−3.8</td></tr>
+          <tr class="ours"><td>Block skipping (CliffStop+R)</td><td>−36.0</td><td>−0.4</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="cap">Change in average success rate on RoboTwin 2.0 against the released model, in points.</p>
+    <p style="margin-top:1.5rem">CliffStop+R keeps the selected schedule, picks the blocks to skip by the same offline replay, and repairs them with per-call low-rank updates that are merged into the weights at deployment. After 1.5 GPU-hours on LingBot-VA and 9 on Motus, both are within 0.4 points of their released models, with whole-chunk speed-ups of 9.4× and 4.0×.</p>
+  </div>
+</div>
+</section>
+
+<section class="sec" id="bibtex">
+  <div class="col">
+  <h2>BibTeX</h2>
+  <div>
+    <div class="bib">
+      <button type="button" id="copy">Copy</button>
+      <!-- TODO: add the arXiv id (e.g. journal = {arXiv preprint arXiv:26xx.xxxxx}) once posted -->
+<pre id="bib">@article{fan2026cliffstop,
+  title   = {CliffStop: How many steps do WAMs need?},
+  author  = {Fan, Hepeng and Xue, Xifeng and Ma, Yue and Sun, Guolei and
+             Qin, Haotong and Schindler, Konrad and Zhao, Zixiang},
+  journal = {arXiv preprint},
+  year    = {2026}
+}</pre>
+    </div>
+  </div>
+</div>
+</section>
+
+</main>
+
+<footer>
+  <div class="col">CliffStop project page</div>
+</footer>
+
+<script>
+document.getElementById('copy').addEventListener('click', function () {
+  var b = this, t = document.getElementById('bib').textContent;
+  (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(
+    function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); },
+    function () { b.textContent = 'Select and copy manually'; }
+  );
+});
+</script>
+</body>
+</html>
